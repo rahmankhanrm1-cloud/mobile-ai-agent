@@ -126,15 +126,30 @@ def get_secret(name: str, default: str = "") -> str:
         return os.getenv(name, default)
 
 
-def run_agent(messages):
+def get_groq_client():
     api_key = get_secret("GROQ_API_KEY")
     if not api_key:
-        st.error("Add GROQ_API_KEY to Streamlit secrets before using the assistant.")
-        st.stop()
-    client = Groq(api_key=api_key)
-    supported_models = {"llama-3.1-8b-instant", "openai/gpt-oss-120b"}
-    requested_model = get_secret("GROQ_MODEL", "").strip()
-    model = requested_model if requested_model in supported_models else "llama-3.1-8b-instant"
+        return None
+    return Groq(api_key=api_key)
+
+
+def get_available_models(client):
+    excluded_terms = ("whisper", "guard", "tts")
+    response = client.models.list()
+    model_ids = []
+    for model in response.data:
+        model_id = str(getattr(model, "id", "")).strip()
+        if not model_id or not getattr(model, "active", True):
+            continue
+        if any(term in model_id.lower() for term in excluded_terms):
+            continue
+        model_ids.append(model_id)
+
+    preferred_model = "openai/gpt-oss-120b"
+    return sorted(model_ids, key=lambda model_id: (model_id != preferred_model, model_id.lower()))
+
+
+def run_agent(messages, model, client):
     response = client.chat.completions.create(
         model=model,
         messages=messages,
@@ -162,6 +177,28 @@ def run_agent(messages):
     return final.choices[0].message.content or "I couldn't generate a response."
 
 
+client = get_groq_client()
+available_models = []
+if client:
+    try:
+        available_models = get_available_models(client)
+    except Exception as exc:
+        st.sidebar.error(f"Could not fetch Groq models: {str(exc)}")
+else:
+    st.sidebar.info("Add GROQ_API_KEY to Streamlit secrets to load Groq models.")
+
+if available_models:
+    selected_model = st.sidebar.selectbox(
+        "Groq model",
+        available_models,
+        index=0,
+        help="Models are fetched live from the Groq API."
+    )
+else:
+    selected_model = None
+    st.sidebar.warning("No active text chat models are available.")
+
+
 if "messages" not in st.session_state:
     st.session_state.messages = [
         {
@@ -187,7 +224,9 @@ if prompt:
     with st.chat_message("assistant"):
         with st.spinner("Thinking…"):
             try:
-                answer = run_agent(st.session_state.messages)
+                if not client or not selected_model:
+                    raise RuntimeError("No Groq API client or active text chat model is available.")
+                answer = run_agent(st.session_state.messages, selected_model, client)
             except Exception as exc:
                 answer = f"I ran into an API error: `{str(exc)}`"
             st.markdown(answer)
