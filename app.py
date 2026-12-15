@@ -132,7 +132,9 @@ def run_agent(messages):
         st.error("Add GROQ_API_KEY to Streamlit secrets before using the assistant.")
         st.stop()
     client = Groq(api_key=api_key)
-    model = get_secret("GROQ_MODEL", "llama-3.3-70b-versatile")
+    supported_models = {"llama-3.3-70b-versatile", "openai/gpt-oss-120b"}
+    requested_model = get_secret("GROQ_MODEL", "").strip()
+    model = requested_model if requested_model in supported_models else "llama-3.3-70b-versatile"
     response = client.chat.completions.create(
         model=model,
         messages=messages,
